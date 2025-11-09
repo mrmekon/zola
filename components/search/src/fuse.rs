@@ -3,7 +3,10 @@ use content::Library;
 use errors::Result;
 use libs::serde_json;
 
-use crate::clean_and_truncate_body;
+use libs::tera::Value;
+use std::collections::HashMap;
+
+use crate::{build_extra_index, build_taxonomy_index, clean_and_truncate_body};
 
 /// build index in Fuse.js format.
 pub fn build_index(lang: &str, library: &Library, config: &Search) -> Result<String> {
@@ -18,6 +21,10 @@ pub fn build_index(lang: &str, library: &Library, config: &Search) -> Result<Str
         body: Option<String>, // AMMONIA.clean has to allocate anyway
         #[serde(skip_serializing_if = "Option::is_none")]
         path: Option<&'a str>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        taxonomies: Option<HashMap<&'a str, &'a Vec<String>>>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        extras: Option<HashMap<&'a str, &'a Value>>,
     }
     let mut items: Vec<Item> = Vec::new();
     for (_, section) in &library.sections {
@@ -46,9 +53,13 @@ pub fn build_index(lang: &str, library: &Library, config: &Search) -> Result<Str
                     true => Some(&section.path),
                     false => None,
                 },
+                taxonomies: None,
+                extras: None,
             });
             for page in &section.pages {
                 let page = &library.pages[page];
+                let taxonomies = build_taxonomy_index(page, config);
+                let extras = build_extra_index(page, config);
                 if page.meta.in_search_index {
                     items.push(Item {
                         url: &page.permalink,
@@ -71,6 +82,8 @@ pub fn build_index(lang: &str, library: &Library, config: &Search) -> Result<Str
                             true => Some(&page.path),
                             false => None,
                         },
+                        taxonomies,
+                        extras,
                     })
                 }
             }

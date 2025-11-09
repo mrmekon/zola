@@ -2,10 +2,12 @@ use config::{Config, Search};
 use content::{Library, Section};
 use errors::{Result, bail};
 use libs::elasticlunr::{Index, IndexBuilder, lang};
+use libs::tera::Value;
 use libs::time::OffsetDateTime;
 use libs::time::format_description::well_known::Rfc3339;
+use std::collections::HashMap;
 
-use crate::clean_and_truncate_body;
+use crate::{build_extra_index, build_taxonomy_index, clean_and_truncate_body};
 
 pub const ELASTICLUNR_JS: &str = include_str!("elasticlunr.min.js");
 
@@ -30,6 +32,20 @@ fn build_fields(search_config: &Search, mut index: IndexBuilder) -> IndexBuilder
         index = index.add_field("body")
     }
 
+    // add one field for each enabled taxonomy
+    if let Some(taxonomies) = &search_config.include_taxonomies {
+        for key in taxonomies {
+            index = index.add_field(&key)
+        }
+    }
+
+    // add one field for each enabled front-matter extra
+    if let Some(extras) = &search_config.include_extras {
+        for key in extras {
+            index = index.add_field(&key)
+        }
+    }
+
     index
 }
 
@@ -40,6 +56,30 @@ fn path_tokenizer(text: &str) -> Vec<String> {
         .collect()
 }
 
+fn join_hashmap(map: &HashMap<&str, &Vec<String>>, key: &str, join_str: &str) -> String {
+    match map.get(key) {
+        Some(vals) => vals.join(join_str),
+        None => Default::default(),
+    }
+}
+
+fn join_json_map(map: &HashMap<&str, &Value>, key: &str, join_str: &str) -> String {
+    let mut strings: Vec<&str> = Vec::new();
+
+    // Expecting a map of arrays of strings.  Silently skip anything
+    // that doesn't match.
+    if let Some(vals) = map.get(key) {
+        if let Some(arr) = vals.as_array() {
+            for elem in arr {
+                if let Some(elem) = elem.as_str() {
+                    strings.push(elem);
+                }
+            }
+        }
+    }
+    strings.join(join_str)
+}
+
 fn fill_index(
     search_config: &Search,
     title: &Option<String>,
@@ -47,6 +87,8 @@ fn fill_index(
     datetime: &Option<OffsetDateTime>,
     path: &str,
     content: &str,
+    taxonomies: &Option<HashMap<&str, &Vec<String>>>,
+    extras: &Option<HashMap<&str, &Value>>,
 ) -> Vec<String> {
     let mut row = vec![];
 
@@ -72,6 +114,30 @@ fn fill_index(
     if search_config.include_content {
         row.push(clean_and_truncate_body(search_config.truncate_content_length, content));
     }
+
+    // for each enabled taxonomy, concatenate all fields together into
+    // a single string, joined on an arbitrary " :: " separator.
+    if let Some(included_taxonomies) = &search_config.include_taxonomies {
+        for taxa in included_taxonomies {
+            row.push(match taxonomies {
+                Some(taxonomies) => join_hashmap(taxonomies, taxa.as_str(), " :: "),
+                None => Default::default(),
+            });
+        }
+    }
+
+    // for each enabled front-matter extra, concatenate all fields
+    // together into a single string, joined on an arbitrary " :: "
+    // separator.
+    if let Some(included_extras) = &search_config.include_extras {
+        for extra in included_extras {
+            row.push(match extras {
+                Some(extras) => join_json_map(extras, extra.as_str(), " :: "),
+                None => Default::default(),
+            });
+        }
+    }
+
     row
 }
 
@@ -121,6 +187,8 @@ fn add_section_to_index(
                 &None,
                 &section.path,
                 &section.content,
+                &None,
+                &None,
             ),
         );
     }
@@ -131,6 +199,8 @@ fn add_section_to_index(
             continue;
         }
 
+        let taxonomies = build_taxonomy_index(page, search_config);
+        let extras = build_extra_index(page, search_config);
         index.add_doc(
             &page.permalink,
             fill_index(
@@ -140,6 +210,8 @@ fn add_section_to_index(
                 &page.meta.datetime,
                 &page.path,
                 &page.content,
+                &taxonomies,
+                &extras,
             ),
         );
     }
@@ -179,7 +251,8 @@ mod tests {
         let path = "/a/page/".to_string();
         let content = "Some content".to_string();
 
-        let res = fill_index(&config.search, &title, &description, &None, &path, &content);
+        let res =
+            fill_index(&config.search, &title, &description, &None, &path, &content, &None, &None);
         assert_eq!(res.len(), 2);
         assert_eq!(res[0], title.unwrap());
         assert_eq!(res[1], content);
@@ -194,7 +267,8 @@ mod tests {
         let path = "/a/page/".to_string();
         let content = "Some content".to_string();
 
-        let res = fill_index(&config.search, &title, &description, &None, &path, &content);
+        let res =
+            fill_index(&config.search, &title, &description, &None, &path, &content, &None, &None);
         assert_eq!(res.len(), 3);
         assert_eq!(res[0], title.unwrap());
         assert_eq!(res[1], description.unwrap());
@@ -210,7 +284,8 @@ mod tests {
         let path = "/a/page/".to_string();
         let content = "Some content".to_string();
 
-        let res = fill_index(&config.search, &title, &description, &None, &path, &content);
+        let res =
+            fill_index(&config.search, &title, &description, &None, &path, &content, &None, &None);
         assert_eq!(res.len(), 2);
         assert_eq!(res[0], title.unwrap());
         assert_eq!(res[1], content[..5]);
@@ -226,7 +301,16 @@ mod tests {
         let content = "Some content".to_string();
         let datetime = Some(OffsetDateTime::parse("2023-01-31T00:00:00Z", &Rfc3339).unwrap());
 
-        let res = fill_index(&config.search, &title, &description, &datetime, &path, &content);
+        let res = fill_index(
+            &config.search,
+            &title,
+            &description,
+            &datetime,
+            &path,
+            &content,
+            &None,
+            &None,
+        );
         assert_eq!(res.len(), 3);
         assert_eq!(res[0], title.unwrap());
         assert_eq!(res[1], "2023-01-31T00:00:00Z");

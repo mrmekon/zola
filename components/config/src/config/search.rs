@@ -43,6 +43,10 @@ pub struct Search {
     pub include_date: bool,
     /// Include the path of the page in the search index. `false` by default.
     pub include_path: bool,
+    /// Include specified taxonomies in the search index.  Specify as array of keys.
+    pub include_taxonomies: Option<Vec<String>>,
+    /// Include specified front-matter extras in search index.  Specify as array of keys.
+    pub include_extras: Option<Vec<String>>,
     /// Format of the search index to be produced. 'elasticlunr_javascript' by default.
     pub index_format: IndexFormat,
 }
@@ -56,6 +60,8 @@ impl Default for Search {
             include_path: false,
             include_date: false,
             truncate_content_length: None,
+            include_taxonomies: None,
+            include_extras: None,
             index_format: Default::default(),
         }
     }
