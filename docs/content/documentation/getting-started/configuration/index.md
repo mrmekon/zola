@@ -204,6 +204,10 @@ include_date = false
 include_path = false
 # Whether to include the rendered content of the page/section in the index
 include_content = true
+# Whether to include specific page taxonomies in the index
+include_taxonomies = []
+# Whether to include specific page front-matter extras in the index
+include_extras = []
 # At which code point to truncate the content to. Useful if you have a lot of pages and the index would
 # become too big to load on the site. Defaults to not being set.
 # truncate_content_length = 100
